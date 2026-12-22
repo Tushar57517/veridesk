@@ -6,6 +6,7 @@ from langchain_groq import ChatGroq
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_exponential
 from fastmcp import Client
+from langfuse import observe
 
 from app.config import settings
 from app.db.repositories import log_event, upsert_question
@@ -85,7 +86,7 @@ def deconstructor_node(state: dict) -> dict:
     log_event(state["job_id"], "deconstructor", "completed", latency_ms=int((time.time() - t0) * 1000), detail={"count": len(questions)})
     return {"questions": questions}
 
-
+@observe(name="mcp_tool_call", as_type="tool")
 @retry(stop=stop_after_attempt(2), wait=wait_exponential(min=0.5, max=2))
 async def _call_mcp_tool(server_url: str, server_name: str, tool_name: str, args: dict):
     async with Client(server_url) as client:

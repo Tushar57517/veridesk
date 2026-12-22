@@ -18,6 +18,8 @@ from app.rag.chunker import chunk_blocks
 from app.rag.embedder import get_embedder
 from app.utils.docx_parser import parse_docx_blocks
 
+from langfuse.langchain import CallbackHandler
+
 app = FastAPI(title="VeriDesk API")
 graph = build_graph()
 
@@ -28,6 +30,7 @@ class ResolveTicketPayload(BaseModel):
 
 
 async def _run_job(job_id: str, customer_id: str, raw_doc_path: str):
+    langfuse_handler = CallbackHandler()
     try:
         result = await graph.ainvoke({
             "job_id": job_id,
@@ -39,7 +42,14 @@ async def _run_job(job_id: str, customer_id: str, raw_doc_path: str):
             "degraded_services": [],
             "final_report_path": None,
             "audit_log_path": None,
-        })
+        },
+        config={
+                "callbacks": [langfuse_handler],
+                "metadata": {
+                    "langfuse_session_id": job_id,
+                    "langfuse_user_id": customer_id,
+                },
+            })
         escalated = any(q.get("audit_status") == "escalate" for q in result.get("completed_answers", []))
         status = "PAUSED_HITL" if escalated else "COMPLETED"
         update_job_status(
