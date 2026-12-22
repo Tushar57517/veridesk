@@ -1,0 +1,109 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: veridesk-postgres
+    environment:
+      POSTGRES_USER: veridesk
+      POSTGRES_PASSWORD: veridesk
+      POSTGRES_DB: veridesk
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veridesk -d veridesk"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  pricing-mcp:
+    build: .
+    container_name: veridesk-pricing-mcp
+    command: uv run python mcp_servers/pricing_server.py
+    environment:
+      DATABASE_URL: postgresql://veridesk:veridesk@postgres:5432/veridesk
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./mcp_servers:/app/mcp_servers
+      - ./app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  crm-mcp:
+    build: .
+    container_name: veridesk-crm-mcp
+    command: uv run python mcp_servers/crm_server.py
+    environment:
+      DATABASE_URL: postgresql://veridesk:veridesk@postgres:5432/veridesk
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./mcp_servers:/app/mcp_servers
+      - ./app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ticketing-mcp:
+    build: .
+    container_name: veridesk-ticketing-mcp
+    command: uv run python mcp_servers/ticketing_server.py
+    environment:
+      DATABASE_URL: postgresql://veridesk:veridesk@postgres:5432/veridesk
+    ports:
+      - "8003:8003"
+    volumes:
+      - ./mcp_servers:/app/mcp_servers
+      - ./app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: .
+    container_name: veridesk-api
+    command: uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://veridesk:veridesk@postgres:5432/veridesk
+      PRICING_MCP_URL: http://pricing-mcp:8001/mcp
+      CRM_MCP_URL: http://crm-mcp:8002/mcp
+      TICKETING_MCP_URL: http://ticketing-mcp:8003/mcp
+      FASTEMBED_CACHE_PATH: /app/.cache/fastembed
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app:/app/app
+      - ./scripts:/app/scripts
+      - ./data:/app/data
+      - fastembed_cache:/app/.cache/fastembed
+    depends_on:
+      postgres:
+        condition: service_healthy
+      pricing-mcp:
+        condition: service_started
+      crm-mcp:
+        condition: service_started
+      ticketing-mcp:
+        condition: service_started
+
+  ui:
+    build: .
+    container_name: veridesk-ui
+    command: uv run streamlit run ui/streamlit_app.py --server.address 0.0.0.0 --server.port 8501 --server.runOnSave true --server.fileWatcherType poll
+    environment:
+      API_BASE_URL: http://api:8000/api
+      PUBLIC_API_URL: http://localhost:8000/api
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./ui:/app/ui
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  fastembed_cache:

@@ -1,0 +1,5 @@
+{
+  "typeCheckingMode": "off",
+  "reportOptionalMemberAccess": "none",
+  "reportArgumentType": "none"
+}

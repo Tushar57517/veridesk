@@ -1,0 +1,38 @@
+# Git & VCS
+.git
+.gitignore
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local data, uploads & generated reports
+data/
+uploads/
+outputs/
+*.docx
+*.pdf
+*.sqlite3
+
+# IDEs & OS files
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Docs & Docker files
+README.md
+docker-compose*.yml
+Dockerfile*
+.dockerignore

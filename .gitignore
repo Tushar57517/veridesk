@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.cache/
+data/uploads/*
+data/exports/*
+data/kb/*
+data/sample_rfps/*
+!data/uploads/.gitkeep
+!data/exports/.gitkeep
+!data/kb/.gitkeep
+!data/sample_rfps/.gitkeep
