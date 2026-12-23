@@ -13,30 +13,24 @@ from app.db.repositories import log_event, upsert_question
 from app.rag.retriever import retrieve_hybrid
 from app.utils.docx_parser import parse_docx_to_markdown
 from app.utils.docx_exporter import export_bid_report
-from app.utils.resilience import crm_breaker, pricing_breaker, ticketing_breaker
-
-
-_breaker_state: dict[str, dict] = {}
+from app.utils.resilience import (
+    crm_breaker,
+    invoke_llm_with_backoff,
+    pricing_breaker,
+    ticketing_breaker,
+)
 
 
 async def _with_breaker(breaker, fn, *args, **kwargs):
-    name = getattr(breaker, "name", str(breaker))
-    state = _breaker_state.setdefault(name, {"failures": 0, "opened_at": 0.0})
-    fail_max = getattr(breaker, "fail_max", 3)
-    reset_timeout = getattr(breaker, "reset_timeout", 20)
-
-    if state["opened_at"] and (time.time() - state["opened_at"]) < reset_timeout:
-        raise RuntimeError(f"Circuit breaker {name} is open")
+    if await breaker.is_open():
+        raise RuntimeError(f"Circuit breaker {breaker.name} is open")
 
     try:
         res = await fn(*args, **kwargs)
-        state["failures"] = 0
-        state["opened_at"] = 0.0
+        await breaker.record_success()
         return res
     except Exception:
-        state["failures"] += 1
-        if state["failures"] >= fail_max:
-            state["opened_at"] = time.time()
+        await breaker.record_failure()
         raise
 
 
@@ -76,7 +70,12 @@ def deconstructor_node(state: dict) -> dict:
         "Do NOT escape single quotes inside JSON strings.\n\n"
         f"{state['sanitized_text'][:12000]}"
     )
-    res = llm.invoke(prompt)
+    res = invoke_llm_with_backoff(
+            llm,
+            prompt,
+            job_id=state["job_id"],
+            node_name="deconstructor",
+        )
     questions = []
     for q in res.questions:
         cat = q.category.lower() if q.category.lower() in {"technical", "security", "pricing", "legal", "hybrid"} else "technical"
@@ -199,7 +198,13 @@ async def process_question_node(state: dict) -> dict:
         if feedback:
             draft_prompt += f"\n\nFix this audit issue from previous attempt: {feedback}"
 
-        draft = _strong_llm().invoke(draft_prompt).content
+        draft = invoke_llm_with_backoff(
+                _strong_llm(),
+                draft_prompt,
+                job_id=job_id,
+                q_id=q_id,
+                node_name="drafter",
+            ).content
         # Normalize full-width brackets to ASCII before extracting citations
         draft = draft.replace("【", "[").replace("】", "]")
         q["draft_answer"] = draft

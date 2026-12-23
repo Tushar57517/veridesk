@@ -30,3 +30,14 @@ dependencies = [
     "tenacity>=9.2.1",
     "uvicorn[standard]>=0.58.0",
 ]
+
+[dependency-groups]
+dev = [
+    "fakeredis>=2.42.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"
