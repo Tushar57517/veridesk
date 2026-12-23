@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS kb_documents (
     status TEXT NOT NULL DEFAULT 'INDEXING'
         CHECK (status IN ('INDEXING', 'INDEXED', 'FAILED')),
     error_message TEXT,
+    embedding_model TEXT NOT NULL DEFAULT 'BAAI/bge-small-en-v1.5',
+    embedding_dim INT NOT NULL DEFAULT 384,
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 

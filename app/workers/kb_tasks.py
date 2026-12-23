@@ -3,6 +3,7 @@ from pathlib import Path
 
 from celery import shared_task
 
+from app.config import settings
 from app.db.connection import get_conn
 from app.rag.chunker import chunk_blocks
 from app.rag.embedder import get_embedder
@@ -46,7 +47,7 @@ def ingest_kb_document(
     content_hash: str,
     version: int,
 ) -> dict:
-    """Parse, chunk, embed, and atomically index a KB document."""
+    """Parse, chunk, embed, and atomically index a KB document with model metadata."""
     path = Path(file_path)
     if not path.exists():
         msg = f"Uploaded file not found on disk: {file_path}"
@@ -54,41 +55,61 @@ def ingest_kb_document(
         raise FileNotFoundError(msg)
 
     try:
-        # 1. Parse & chunk
         blocks = parse_docx_blocks(path)
         chunks = chunk_blocks(blocks, doc_id, filename, doc_type, version)
 
-        # Guard: never wipe existing kb_chunks if parsing produced nothing
         if not chunks:
             msg = "No extractable text chunks found in document."
             _set_doc_status(doc_id, "FAILED", msg)
             return {"status": "FAILED", "doc_id": doc_id, "error": msg}
 
-        # 2. Embed in fixed-size batches to bound memory
         embedder = get_embedder()
         rows_to_insert = []
+        actual_dim = None
+
         for batch in _batched(chunks, EMBED_BATCH_SIZE):
             texts = [c["content"] for c in batch]
             vectors = list(embedder.embed(texts))
             for c, vec in zip(batch, vectors):
+                vec_list = vec.tolist()
+                if actual_dim is None:
+                    actual_dim = len(vec_list)
+                    if actual_dim != settings.EMBEDDING_DIM:
+                        raise ValueError(
+                            f"Embedding dim mismatch: model produced {actual_dim}, "
+                            f"expected {settings.EMBEDDING_DIM}"
+                        )
                 rows_to_insert.append(
-                    (c["chunk_id"], doc_id, c["section_path"], c["content"], vec.tolist())
+                    (c["chunk_id"], doc_id, c["section_path"], c["content"], vec_list)
                 )
 
-        # 3. Atomic swap inside a single DB transaction
+        # Atomic swap inside a single DB transaction
         with get_conn() as conn:
             conn.execute(
                 """
-                INSERT INTO kb_documents (doc_id, filename, doc_type, content_hash, version, status, error_message, updated_at)
-                VALUES (%s, %s, %s, %s, %s, 'INDEXED', NULL, NOW())
+                INSERT INTO kb_documents (
+                    doc_id, filename, doc_type, content_hash, version,
+                    status, error_message, embedding_model, embedding_dim, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, 'INDEXED', NULL, %s, %s, NOW())
                 ON CONFLICT (doc_id) DO UPDATE SET
                     content_hash = EXCLUDED.content_hash,
                     version = EXCLUDED.version,
                     status = 'INDEXED',
                     error_message = NULL,
+                    embedding_model = EXCLUDED.embedding_model,
+                    embedding_dim = EXCLUDED.embedding_dim,
                     updated_at = NOW()
                 """,
-                (doc_id, filename, doc_type, content_hash, version),
+                (
+                    doc_id,
+                    filename,
+                    doc_type,
+                    content_hash,
+                    version,
+                    settings.EMBEDDING_MODEL,
+                    actual_dim,
+                ),
             )
             conn.execute("DELETE FROM kb_chunks WHERE doc_id = %s", (doc_id,))
             with conn.cursor() as cur:
@@ -101,8 +122,22 @@ def ingest_kb_document(
                 )
             conn.commit()
 
-        logger.info("Indexed %s (v%s): %d chunks", doc_id, version, len(rows_to_insert))
-        return {"status": "INDEXED", "doc_id": doc_id, "version": version, "chunks": len(rows_to_insert)}
+        logger.info(
+            "Indexed %s (v%s): %d chunks [%s, dim=%d]",
+            doc_id,
+            version,
+            len(rows_to_insert),
+            settings.EMBEDDING_MODEL,
+            actual_dim,
+        )
+        return {
+            "status": "INDEXED",
+            "doc_id": doc_id,
+            "version": version,
+            "chunks": len(rows_to_insert),
+            "embedding_model": settings.EMBEDDING_MODEL,
+            "embedding_dim": actual_dim,
+        }
 
     except Exception as exc:
         logger.exception("Failed to index %s", doc_id)

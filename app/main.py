@@ -203,12 +203,15 @@ def list_kb_docs():
         return conn.execute(
             """
             SELECT d.doc_id, d.filename, d.doc_type, d.version, d.status, d.error_message,
+                   d.embedding_model, d.embedding_dim,
+                   (d.embedding_model != %s OR d.embedding_dim != %s) AS vector_drift,
                    d.updated_at, COUNT(c.chunk_id) AS chunk_count
             FROM kb_documents d
             LEFT JOIN kb_chunks c ON c.doc_id = d.doc_id
             GROUP BY d.doc_id
             ORDER BY d.updated_at DESC
-            """
+            """,
+            (settings.EMBEDDING_MODEL, settings.EMBEDDING_DIM),
         ).fetchall()
 
 
@@ -220,25 +223,54 @@ async def upload_kb_doc(file: UploadFile = File(...), doc_type: str = Form(...))
 
     with get_conn() as conn:
         existing = conn.execute(
-            "SELECT doc_id, content_hash, version, status FROM kb_documents WHERE doc_id = %s",
+            """
+            SELECT doc_id, content_hash, version, status, embedding_model, embedding_dim
+            FROM kb_documents
+            WHERE doc_id = %s
+            """,
             (doc_slug,),
         ).fetchone()
-        if existing and existing["content_hash"] == content_hash and existing["status"] == "INDEXED":
+
+        model_matches = (
+            existing
+            and existing["embedding_model"] == settings.EMBEDDING_MODEL
+            and existing["embedding_dim"] == settings.EMBEDDING_DIM
+        )
+        if (
+            existing
+            and existing["content_hash"] == content_hash
+            and existing["status"] == "INDEXED"
+            and model_matches
+        ):
             return {"status": "unchanged", "doc_id": doc_slug}
+
         version = (existing["version"] + 1) if existing else 1
 
         conn.execute(
             """
-            INSERT INTO kb_documents (doc_id, filename, doc_type, content_hash, version, status, error_message, updated_at)
-            VALUES (%s, %s, %s, %s, %s, 'INDEXING', NULL, NOW())
+            INSERT INTO kb_documents (
+                doc_id, filename, doc_type, content_hash, version,
+                status, error_message, embedding_model, embedding_dim, updated_at
+            )
+            VALUES (%s, %s, %s, %s, %s, 'INDEXING', NULL, %s, %s, NOW())
             ON CONFLICT (doc_id) DO UPDATE SET
                 content_hash = EXCLUDED.content_hash,
                 version = EXCLUDED.version,
                 status = 'INDEXING',
                 error_message = NULL,
+                embedding_model = EXCLUDED.embedding_model,
+                embedding_dim = EXCLUDED.embedding_dim,
                 updated_at = NOW()
             """,
-            (doc_slug, file.filename, doc_type, content_hash, version),
+            (
+                doc_slug,
+                file.filename,
+                doc_type,
+                content_hash,
+                version,
+                settings.EMBEDDING_MODEL,
+                settings.EMBEDDING_DIM,
+            ),
         )
         conn.commit()
 
@@ -259,6 +291,8 @@ async def upload_kb_doc(file: UploadFile = File(...), doc_type: str = Form(...))
         "status": "INDEXING",
         "doc_id": doc_slug,
         "version": version,
+        "embedding_model": settings.EMBEDDING_MODEL,
+        "embedding_dim": settings.EMBEDDING_DIM,
         "task_id": task.id,
     }
 

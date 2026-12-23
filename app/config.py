@@ -18,5 +18,7 @@ class Settings(BaseSettings):
     rag_confidence_threshold: float = 0.20
     fastembed_cache_path: str = ".cache/fastembed"
 
+    EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    EMBEDDING_DIM: int = 384
 
 settings = Settings()
