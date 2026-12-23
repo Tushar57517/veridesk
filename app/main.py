@@ -5,8 +5,9 @@ import re
 import uuid
 from pathlib import Path
 import httpx
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from app.workers.kb_tasks import ingest_kb_document
+from app.workers.rfp_tasks import run_rfp_job
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -80,9 +81,8 @@ def list_customers():
         return conn.execute("SELECT customer_id, company_name, industry, region, tier FROM accounts ORDER BY company_name").fetchall()
 
 
-@app.post("/api/jobs")
+@app.post("/api/jobs", status_code=status.HTTP_202_ACCEPTED)
 async def create_rfp_job(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     customer_id: str = Form(...),
 ):
@@ -91,9 +91,10 @@ async def create_rfp_job(
     dest = Path("data/uploads") / f"{job_id}_{file.filename}"
     dest.write_bytes(await file.read())
     create_job(job_id, customer_id, file.filename, str(dest))
-    background_tasks.add_task(_run_job, job_id, customer_id, str(dest))
-    return {"job_id": job_id, "status": "RUNNING"}
+    update_job_status(job_id, status="QUEUED")
 
+    task = run_rfp_job.delay(job_id, customer_id, str(dest))
+    return {"job_id": job_id, "status": "QUEUED", "task_id": task.id}
 
 @app.get("/api/jobs")
 def list_jobs():

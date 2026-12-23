@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS rfp_jobs (
     filename TEXT NOT NULL,
     raw_doc_path TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'PENDING'
-        CHECK (status IN ('PENDING', 'RUNNING', 'PAUSED_HITL', 'COMPLETED', 'FAILED')),
+        CHECK (status IN ('PENDING', 'QUEUED', 'RUNNING', 'PAUSED_HITL', 'COMPLETED', 'FAILED')),
     degraded_services TEXT[] DEFAULT '{}',
     final_report_path TEXT,
     audit_log_path TEXT,

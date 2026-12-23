@@ -19,6 +19,19 @@ from app.utils.resilience import (
     pricing_breaker,
     ticketing_breaker,
 )
+import asyncio
+
+_MAX_CONCURRENT_QUESTIONS = getattr(settings, "max_concurrent_questions", 3)
+_semaphores: dict[int, asyncio.Semaphore] = {}
+
+
+def _get_question_semaphore() -> asyncio.Semaphore:
+    loop_id = id(asyncio.get_running_loop())
+    sem = _semaphores.get(loop_id)
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_CONCURRENT_QUESTIONS)
+        _semaphores[loop_id] = sem
+    return sem
 
 
 async def _with_breaker(breaker, fn, *args, **kwargs):
@@ -92,9 +105,12 @@ async def _call_mcp_tool(server_url: str, server_name: str, tool_name: str, args
         result = await client.call_tool(tool_name, args)
         return result.data
 
-
 async def process_question_node(state: dict) -> dict:
     """Runs RAG + MCP (with circuit breakers) + Drafter + Auditor for a single question."""
+    async with _get_question_semaphore():
+        return await _process_question_impl(state)
+
+async def _process_question_impl(state: dict) -> dict:
     job_id = state["job_id"]
     customer_id = state["customer_id"]
     q = dict(state["question"])

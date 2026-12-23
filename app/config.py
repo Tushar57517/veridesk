@@ -21,4 +21,6 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
     EMBEDDING_DIM: int = 384
 
+    redis_url: str = "redis://localhost:6379/0"
+
 settings = Settings()

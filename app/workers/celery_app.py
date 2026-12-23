@@ -8,7 +8,8 @@ celery_app = Celery(
     "veridesk",
     broker=BROKER_URL,
     backend=RESULT_BACKEND,
-    include=["app.workers.kb_tasks"],
+    include=["app.workers.kb_tasks",
+             "app.workers.rfp_tasks"],
 )
 
 celery_app.conf.update(
