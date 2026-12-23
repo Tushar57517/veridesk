@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from app.workers.kb_tasks import ingest_kb_document
-from app.workers.rfp_tasks import run_rfp_job
+from app.workers.rfp_tasks import run_rfp_job, resume_rfp_job
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -192,9 +192,11 @@ def resolve_ticket(ticket_id: str, payload: ResolveTicketPayload):
             "SELECT COUNT(*) AS cnt FROM review_tickets WHERE job_id = %s AND status = 'OPEN'",
             (tkt["job_id"],),
         ).fetchone()["cnt"]
-        if remaining == 0:
-            conn.execute("UPDATE rfp_jobs SET status = 'COMPLETED', updated_at = NOW(), completed_at = NOW() WHERE job_id = %s", (tkt["job_id"],))
         conn.commit()
+
+    if remaining == 0:
+        resume_rfp_job.delay(tkt["job_id"])
+
     return {"ticket": tkt, "remaining_open": remaining}
 
 
