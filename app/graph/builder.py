@@ -13,7 +13,12 @@ def fan_out_questions(state: VeriDeskState):
     return [
         Send(
             "process_question",
-            {"job_id": state["job_id"], "customer_id": state["customer_id"], "question": q},
+            {
+                "job_id": state["job_id"],
+                "customer_id": state["customer_id"],
+                "question": q,
+                "commercial_params": state.get("commercial_params", {}),
+            },
         )
         for q in state["questions"]
     ]
@@ -27,12 +32,6 @@ def route_after_questions(state: VeriDeskState) -> str:
 
 def hitl_gate_node(state: VeriDeskState) -> dict:
     return {}
-
-
-def route_after_questions(state: VeriDeskState) -> str:
-    if any(q.get("audit_status") == "escalate" for q in state.get("completed_answers", [])):
-        return END
-    return "assembler"
 
 
 def build_graph(checkpointer=None):

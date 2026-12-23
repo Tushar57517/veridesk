@@ -33,6 +33,7 @@ class VeriDeskState(TypedDict):
     raw_doc_path: str
     sanitized_text: str
     questions: list[dict]
+    commercial_params: dict[str, Any]
     completed_answers: Annotated[list[dict], operator.add]
     degraded_services: Annotated[list[str], operator.add]
     final_report_path: str | None

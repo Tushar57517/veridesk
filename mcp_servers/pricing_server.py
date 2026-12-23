@@ -39,8 +39,15 @@ def check_discount_policy(customer_tier: str, industry: str, seats: int) -> dict
 
 
 @mcp.tool()
-def calculate_quote(job_id: str, sku_id: str, seats: int, customer_tier: str, industry: str) -> dict:
-    """Calculate an approved annual quote, log it to Postgres, and return the quote_id."""
+def calculate_quote(
+    job_id: str,
+    sku_id: str,
+    seats: int,
+    customer_tier: str,
+    industry: str,
+    term_months: int = 12,
+) -> dict:
+    """Calculate an approved quote for the given term, log it to Postgres, and return the quote_id."""
     policy = check_discount_policy(customer_tier, industry, seats)
     discount_pct = policy["max_discount_pct"]
     with _conn() as conn:
@@ -53,6 +60,7 @@ def calculate_quote(job_id: str, sku_id: str, seats: int, customer_tier: str, in
 
         unit_price = round(sku["base_unit_price"] * (1 - discount_pct / 100.0), 2)
         annual_total = round(unit_price * seats, 2)
+        contract_total = round(annual_total * (term_months / 12.0), 2)
         margin_ok = unit_price >= sku["min_margin_price"]
         quote_id = f"quote_{uuid.uuid4().hex[:6]}"
 
@@ -69,9 +77,11 @@ def calculate_quote(job_id: str, sku_id: str, seats: int, customer_tier: str, in
         "sku_id": sku_id,
         "sku_name": sku["name"],
         "seats": seats,
+        "term_months": term_months,
         "applied_discount_pct": discount_pct,
         "unit_price": unit_price,
         "annual_total": annual_total,
+        "contract_total": contract_total,
         "margin_floor_ok": margin_ok,
         "requires_approval": policy["requires_approval"] or not margin_ok,
     }

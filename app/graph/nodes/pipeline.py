@@ -55,6 +55,13 @@ def _strong_llm() -> ChatGroq:
     return ChatGroq(model=settings.groq_strong_model, api_key=settings.groq_api_key, temperature=0)
 
 
+class CommercialParams(BaseModel):
+    seats: int | None = None
+    term_months: int | None = None
+    region: str | None = None
+    sku_hint: str | None = None
+
+
 class ExtractedQuestion(BaseModel):
     q_id: str
     text: str
@@ -63,6 +70,7 @@ class ExtractedQuestion(BaseModel):
 
 class ExtractedList(BaseModel):
     questions: list[ExtractedQuestion]
+    commercial_params: CommercialParams = CommercialParams()
 
 
 def ingest_node(state: dict) -> dict:
@@ -76,27 +84,38 @@ def deconstructor_node(state: dict) -> dict:
     t0 = time.time()
     llm = _strong_llm().with_structured_output(ExtractedList, method="json_mode")
     prompt = (
-        "Extract every distinct RFP/security/pricing/legal question from the document below. "
-        "Return ONLY valid JSON with a top-level key 'questions' containing a list of objects, "
-        "each with keys: 'q_id' (Q01, Q02, ...), 'text', and 'category' "
-        "(strictly one of: technical, security, pricing, legal, hybrid). "
-        "Do NOT escape single quotes inside JSON strings.\n\n"
+        "Extract every distinct RFP/security/pricing/legal question AND any commercial parameters "
+        "from the document below. Return ONLY valid JSON with two top-level keys:\n"
+        "1. 'questions': list of objects with 'q_id' (Q01, Q02, ...), 'text', and 'category' "
+        "(strictly one of: technical, security, pricing, legal, hybrid).\n"
+        "2. 'commercial_params': object with 'seats' (integer or null), 'term_months' (integer or null, "
+        "e.g. 12, 24, 36), 'region' (string like 'US', 'EU', 'APAC' or null), and 'sku_hint' "
+        "(requested product/tier keyword or null).\n"
+        "Do NOT escape single quotes inside JSON strings. Do NOT invent values not present in the document.\n\n"
         f"{state['sanitized_text'][:12000]}"
     )
     res = invoke_llm_with_backoff(
-            llm,
-            prompt,
-            job_id=state["job_id"],
-            node_name="deconstructor",
-        )
+        llm,
+        prompt,
+        job_id=state["job_id"],
+        node_name="deconstructor",
+    )
     questions = []
     for q in res.questions:
         cat = q.category.lower() if q.category.lower() in {"technical", "security", "pricing", "legal", "hybrid"} else "technical"
         item = {"q_id": q.q_id, "text": q.text, "category": cat, "audit_status": "pending", "retry_count": 0}
         upsert_question(state["job_id"], item)
         questions.append(item)
-    log_event(state["job_id"], "deconstructor", "completed", latency_ms=int((time.time() - t0) * 1000), detail={"count": len(questions)})
-    return {"questions": questions}
+
+    commercial = res.commercial_params.model_dump()
+    log_event(
+        state["job_id"],
+        "deconstructor",
+        "completed",
+        latency_ms=int((time.time() - t0) * 1000),
+        detail={"count": len(questions), "commercial_params": commercial},
+    )
+    return {"questions": questions, "commercial_params": commercial}
 
 @observe(name="mcp_tool_call", as_type="tool")
 @retry(stop=stop_after_attempt(2), wait=wait_exponential(min=0.5, max=2))
@@ -142,6 +161,19 @@ async def _process_question_impl(state: dict) -> dict:
             if isinstance(catalog, list) and catalog and isinstance(mcp_results.get("crm_profile"), dict):
                 prof = mcp_results["crm_profile"]
                 if "tier" in prof and "industry" in prof:
+                    params = state.get("commercial_params") or {}
+                    seats = params.get("seats") or 100
+                    term_months = params.get("term_months") or 12
+                    sku_hint = (params.get("sku_hint") or "").lower()
+
+                    selected_sku = catalog[0]
+                    if sku_hint:
+                        for item in catalog:
+                            haystack = f"{item.get('sku_id', '')} {item.get('name', '')} {item.get('category', '')}".lower()
+                            if sku_hint in haystack:
+                                selected_sku = item
+                                break
+
                     quote = await _with_breaker(
                         pricing_breaker,
                         _call_mcp_tool,
@@ -150,10 +182,11 @@ async def _process_question_impl(state: dict) -> dict:
                         "calculate_quote",
                         {
                             "job_id": job_id,
-                            "sku_id": catalog[0]["sku_id"],
-                            "seats": 100,
+                            "sku_id": selected_sku["sku_id"],
+                            "seats": int(seats),
                             "customer_tier": prof["tier"],
                             "industry": prof["industry"],
+                            "term_months": int(term_months),
                         },
                     )
                     mcp_results["quote"] = quote

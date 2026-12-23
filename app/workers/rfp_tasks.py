@@ -33,6 +33,7 @@ async def _execute_rfp_job(job_id: str, customer_id: str, raw_doc_path: str) -> 
                     "raw_doc_path": raw_doc_path,
                     "sanitized_text": "",
                     "questions": [],
+                    "commercial_params": {},
                     "completed_answers": [],
                     "degraded_services": [],
                     "final_report_path": None,
