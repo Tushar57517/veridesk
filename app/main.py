@@ -5,7 +5,8 @@ import re
 import uuid
 from pathlib import Path
 import httpx
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile, status
+from app.workers.kb_tasks import ingest_kb_document
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -14,9 +15,6 @@ from app.config import settings
 from app.db.connection import get_conn
 from app.db.repositories import create_job, log_event, update_job_status
 from app.graph.builder import build_graph
-from app.rag.chunker import chunk_blocks
-from app.rag.embedder import get_embedder
-from app.utils.docx_parser import parse_docx_blocks
 
 from langfuse.langchain import CallbackHandler
 
@@ -204,50 +202,65 @@ def list_kb_docs():
     with get_conn() as conn:
         return conn.execute(
             """
-            SELECT d.doc_id, d.filename, d.doc_type, d.version, d.updated_at, COUNT(c.chunk_id) AS chunk_count
-            FROM kb_documents d LEFT JOIN kb_chunks c ON c.doc_id = d.doc_id
-            GROUP BY d.doc_id ORDER BY d.updated_at DESC
+            SELECT d.doc_id, d.filename, d.doc_type, d.version, d.status, d.error_message,
+                   d.updated_at, COUNT(c.chunk_id) AS chunk_count
+            FROM kb_documents d
+            LEFT JOIN kb_chunks c ON c.doc_id = d.doc_id
+            GROUP BY d.doc_id
+            ORDER BY d.updated_at DESC
             """
         ).fetchall()
 
 
-@app.post("/api/kb/upload")
+@app.post("/api/kb/upload", status_code=status.HTTP_202_ACCEPTED)
 async def upload_kb_doc(file: UploadFile = File(...), doc_type: str = Form(...)):
     raw = await file.read()
     content_hash = hashlib.sha256(raw).hexdigest()
     doc_slug = re.sub(r"[^a-z0-9]+", "_", Path(file.filename).stem.lower()).strip("_")
 
     with get_conn() as conn:
-        existing = conn.execute("SELECT doc_id, content_hash, version FROM kb_documents WHERE doc_id = %s", (doc_slug,)).fetchone()
-        if existing and existing["content_hash"] == content_hash:
+        existing = conn.execute(
+            "SELECT doc_id, content_hash, version, status FROM kb_documents WHERE doc_id = %s",
+            (doc_slug,),
+        ).fetchone()
+        if existing and existing["content_hash"] == content_hash and existing["status"] == "INDEXED":
             return {"status": "unchanged", "doc_id": doc_slug}
         version = (existing["version"] + 1) if existing else 1
+
+        conn.execute(
+            """
+            INSERT INTO kb_documents (doc_id, filename, doc_type, content_hash, version, status, error_message, updated_at)
+            VALUES (%s, %s, %s, %s, %s, 'INDEXING', NULL, NOW())
+            ON CONFLICT (doc_id) DO UPDATE SET
+                content_hash = EXCLUDED.content_hash,
+                version = EXCLUDED.version,
+                status = 'INDEXING',
+                error_message = NULL,
+                updated_at = NOW()
+            """,
+            (doc_slug, file.filename, doc_type, content_hash, version),
+        )
+        conn.commit()
 
     Path("data/kb").mkdir(parents=True, exist_ok=True)
     tmp_path = Path("data/kb") / file.filename
     tmp_path.write_bytes(raw)
 
-    blocks = parse_docx_blocks(tmp_path)
-    chunks = chunk_blocks(blocks, doc_slug, file.filename, doc_type, version)
-    vectors = list(get_embedder().embed([c["content"] for c in chunks]))
+    task = ingest_kb_document.delay(
+        doc_id=doc_slug,
+        file_path=str(tmp_path),
+        filename=file.filename,
+        doc_type=doc_type,
+        content_hash=content_hash,
+        version=version,
+    )
 
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO kb_documents (doc_id, filename, doc_type, content_hash, version, updated_at)
-            VALUES (%s, %s, %s, %s, %s, NOW())
-            ON CONFLICT (doc_id) DO UPDATE SET content_hash = EXCLUDED.content_hash, version = EXCLUDED.version, updated_at = NOW()
-            """,
-            (doc_slug, file.filename, doc_type, content_hash, version),
-        )
-        conn.execute("DELETE FROM kb_chunks WHERE doc_id = %s", (doc_slug,))
-        for c, vec in zip(chunks, vectors):
-            conn.execute(
-                "INSERT INTO kb_chunks (chunk_id, doc_id, section_path, content, embedding) VALUES (%s, %s, %s, %s, %s)",
-                (c["chunk_id"], doc_slug, c["section_path"], c["content"], vec.tolist()),
-            )
-        conn.commit()
-    return {"status": "indexed", "doc_id": doc_slug, "version": version, "chunks": len(chunks)}
+    return {
+        "status": "INDEXING",
+        "doc_id": doc_slug,
+        "version": version,
+        "task_id": task.id,
+    }
 
 
 @app.delete("/api/kb/documents/{doc_id}")

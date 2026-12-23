@@ -97,8 +97,13 @@ CREATE TABLE IF NOT EXISTS kb_documents (
     doc_type TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     version INT DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'INDEXING'
+        CHECK (status IN ('INDEXING', 'INDEXED', 'FAILED')),
+    error_message TEXT,
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_kb_documents_status ON kb_documents(status);
 
 CREATE TABLE IF NOT EXISTS kb_chunks (
     chunk_id TEXT PRIMARY KEY,

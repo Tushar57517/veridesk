@@ -3,6 +3,7 @@ name = "veridesk"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "celery[redis]>=5.7.0",
     "faker>=40.83.0",
     "fastapi>=0.168.4",
     "fastembed>=0.10.0",
@@ -22,6 +23,7 @@ dependencies = [
     "python-docx>=1.2.0",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.37",
+    "redis>=8.2.1",
     "sqlalchemy>=2.1.10",
     "sse-starlette>=4.0.1",
     "streamlit>=1.69.0",

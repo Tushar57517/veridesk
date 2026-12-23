@@ -10,10 +10,23 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./app/db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U veridesk -d veridesk"]
       interval: 5s
       timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: veridesk-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
       retries: 5
 
   pricing-mcp:
@@ -69,6 +82,9 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://veridesk:veridesk@postgres:5432/veridesk
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
       PRICING_MCP_URL: http://pricing-mcp:8001/mcp
       CRM_MCP_URL: http://crm-mcp:8002/mcp
       TICKETING_MCP_URL: http://ticketing-mcp:8003/mcp
@@ -83,12 +99,36 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       pricing-mcp:
         condition: service_started
       crm-mcp:
         condition: service_started
       ticketing-mcp:
         condition: service_started
+
+  celery-worker:
+    build: .
+    container_name: veridesk-celery-worker
+    command: uv run celery -A app.workers.celery_app:celery_app worker --loglevel=info -Q kb_ingestion --concurrency=2
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://veridesk:veridesk@postgres:5432/veridesk
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      FASTEMBED_CACHE_PATH: /app/.cache/fastembed
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
+      - fastembed_cache:/app/.cache/fastembed
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   ui:
     build: .
@@ -106,4 +146,5 @@ services:
 
 volumes:
   pgdata:
+  redis_data:
   fastembed_cache:
