@@ -11,3 +11,5 @@ data/sample_rfps/*
 !data/exports/.gitkeep
 !data/kb/.gitkeep
 !data/sample_rfps/.gitkeep
+evals/*.json
+evals/results/

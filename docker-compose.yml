@@ -94,6 +94,7 @@ services:
     volumes:
       - ./app:/app/app
       - ./scripts:/app/scripts
+      - ./evals:/app/evals
       - ./data:/app/data
       - fastembed_cache:/app/.cache/fastembed
     depends_on:

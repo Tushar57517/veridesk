@@ -1,6 +1,15 @@
+import math
 from app.config import settings
 from app.db.connection import get_conn
 from app.rag.embedder import get_embedder, get_reranker
+
+
+def _sigmoid(x: float) -> float:
+    if x >= 0:
+        z = math.exp(-x)
+        return 1.0 / (1.0 + z)
+    z = math.exp(x)
+    return z / (1.0 + z)
 
 
 def retrieve_hybrid(query: str, top_k: int = 4) -> list[dict]:
@@ -58,7 +67,12 @@ def retrieve_hybrid(query: str, top_k: int = 4) -> list[dict]:
 
     results = []
     for doc, score in ranked[:top_k]:
-        score_f = float(score)
-        if score_f >= settings.rag_confidence_threshold:
-            results.append({**doc, "score": round(score_f, 4)})
+        raw_logit = float(score)
+        prob = _sigmoid(raw_logit)
+        if prob >= settings.rag_confidence_threshold:
+            results.append({
+                **doc,
+                "score": round(prob, 4),
+                "raw_logit": round(raw_logit, 4),
+            })
     return results
